@@ -1,0 +1,17 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mlms_user
+      POSTGRES_PASSWORD: mlms_password
+      POSTGRES_DB: mlms_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - mlms_pgdata:/var/lib/postgresql/data
+
+volumes:
+  mlms_pgdata:

@@ -1,0 +1,885 @@
+// ==========================================================
+// Mine Laboratory Management System - Prisma Schema
+// Covers: Exploration -> Field Sampling -> Chain of Custody ->
+// Reception -> Preparation -> Analysis -> QC -> Validation ->
+// Reporting -> Management Review -> Decision Support -> Archiving
+// ==========================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------
+// ENUMS
+// ---------------------------------------------------------
+
+enum UserRole {
+  ADMIN
+  LAB_MANAGER
+  GEOLOGIST
+  LAB_TECHNICIAN
+  CHEMIST
+  QUALITY_OFFICER
+  MINING_ENGINEER
+  SURVEYOR
+  GIS_SPECIALIST
+  CLIENT
+}
+
+enum ProjectType {
+  GREENFIELD
+  BROWNFIELD
+}
+
+enum GridStatus {
+  PLANNED
+  SURVEYED
+  SAMPLED
+}
+
+enum StudyType {
+  SATELLITE_IMAGERY
+  GEOLOGICAL_MAP
+  DRILLING_REPORT
+  SOIL_REPORT
+  MINERAL_OCCURRENCE_HISTORY
+  GEOPHYSICAL_SURVEY
+  OTHER
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  CLOSED
+}
+
+enum SamplePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum SampleStatus {
+  COLLECTED
+  IN_TRANSIT
+  RECEIVED
+  IN_PREPARATION
+  IN_ANALYSIS
+  QUALITY_CHECK
+  VALIDATED
+  APPROVED
+  REPORTED
+  ARCHIVED
+  DISPOSED
+  REJECTED
+}
+
+enum RockType {
+  ROCK
+  SOIL
+  DRILL_CORE
+  STREAM_SEDIMENT
+  PULP
+  OTHER
+}
+
+enum SamplingMethod {
+  GRAB
+  CHANNEL
+  CHIP
+  BULK
+  BOREHOLE
+  QUARTERING
+}
+
+enum SealStatus {
+  INTACT
+  BROKEN
+  NOT_SEALED
+}
+
+enum PackageType {
+  SAMPLE_BAG
+  PLASTIC_BAG
+  RICE_BAG
+  CORE_BOX
+  OTHER
+}
+
+enum TransportMethod {
+  COMPANY_VEHICLE
+  COURIER
+  AIR_TRANSPORT
+  OTHER
+}
+
+enum DispatchStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+enum RejectionReason {
+  MISSING_INFORMATION
+  DAMAGED_PACKAGE
+  BROKEN_SEAL
+  WRONG_SAMPLE
+  OTHER
+}
+
+enum FireAssayStage {
+  PULVERIZED
+  TEST_PORTION_WEIGHED
+  FLUX_ADDED
+  FUSION_COMPLETED
+  LEAD_BUTTON_PRODUCED
+  CUPELLATION_COMPLETED
+  BEAD_PRODUCED
+  AAS_COMPLETED
+  RESULT_VERIFIED
+  APPROVED
+  REPEAT_REQUIRED
+}
+
+enum QaQcOutcome {
+  PASS
+  REPEAT
+  REJECTED
+}
+
+enum DigestionMethod {
+  FOUR_ACID
+  AQUA_REGIA
+  OTHER
+}
+
+enum IcpBatchStatus {
+  IN_PROGRESS
+  QC_REVIEW
+  APPROVED
+  FAILED
+}
+
+enum PreparationStepType {
+  DRYING
+  CRUSHING
+  SPLITTING
+  PULVERIZING
+  HOMOGENIZATION
+  STORAGE
+}
+
+enum TestStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum QcType {
+  BLANK
+  DUPLICATE
+  CRM
+  CONTROL_CHART
+}
+
+enum QcResultStatus {
+  PASS
+  FAIL
+  UNDER_REVIEW
+}
+
+enum ReportStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+}
+
+// ---------------------------------------------------------
+// USER MANAGEMENT
+// ---------------------------------------------------------
+
+model User {
+  id            String    @id @default(uuid())
+  fullName      String
+  email         String    @unique
+  passwordHash  String
+  role          UserRole  @default(GEOLOGIST)
+  department    String?
+  phone         String?
+  isActive      Boolean   @default(true)
+  themePreference String  @default("light")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  projectsManaged     Project[]           @relation("ProjectManager")
+  collectedSamples    Sample[]            @relation("SampleCollector")
+  receivedSamples     Sample[]            @relation("SampleReceiver")
+  trackingEvents      SampleTracking[]    @relation("TrackingActor")
+  preparationBatches  PreparationBatch[]  @relation("PreparationOperator")
+  analyticalTests     AnalyticalTest[]    @relation("TestAnalyst")
+  resultsEntered      TestResult[]        @relation("ResultEnteredBy")
+  qcReviews           QualityControl[]    @relation("QcReviewedBy")
+  reportsGenerated    Report[]            @relation("ReportGeneratedBy")
+  reportsApproved     Report[]            @relation("ReportApprovedBy")
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  gridsResponsibleFor ExplorationGrid[]   @relation("GridResponsibleGeologist")
+  studiesRecorded     ExplorationStudy[]  @relation("StudyRecordedBy")
+  packagedSamples     Sample[]            @relation("SamplePackagedBy")
+  custodyHandedTo     SampleTracking[]    @relation("TrackingHandedTo")
+  dispatchesCreated   Dispatch[]          @relation("DispatchCreatedBy")
+  dispatchesApproved  Dispatch[]          @relation("DispatchApprovedBy")
+  rejectedSamples     Sample[]            @relation("SampleRejectedBy")
+  fireAssayAnalystReviews    FireAssayProcess[] @relation("FireAssayAnalystReview")
+  fireAssayQaqcReviews       FireAssayProcess[] @relation("FireAssayQaqcReview")
+  fireAssaySupervisorApprovals FireAssayProcess[] @relation("FireAssaySupervisorApproval")
+  icpDigestionsPerformed     IcpDigestion[]     @relation("IcpDigestionAnalyst")
+  icpBatchesAnalyzed         IcpBatch[]         @relation("IcpBatchAnalyst")
+  icpBatchesReviewed         IcpBatch[]         @relation("IcpBatchReviewer")
+
+  @@map("users")
+}
+
+// ---------------------------------------------------------
+// PROJECT / EXPLORATION MANAGEMENT (Phase 1)
+// ---------------------------------------------------------
+
+model Project {
+  id              String        @id @default(uuid())
+  code            String        @unique
+  name            String
+  type            ProjectType
+  status          ProjectStatus @default(PLANNING)
+  explorationLicence String?
+  client          String?
+  areaSqKm        Float?
+  gpsBoundary     Json?
+  gridRows        Int?
+  gridCols        Int?
+  boundaryMinLat  Float?
+  boundaryMaxLat  Float?
+  boundaryMinLng  Float?
+  boundaryMaxLng  Float?
+  description     String?
+  managerId       String?
+  manager         User?         @relation("ProjectManager", fields: [managerId], references: [id])
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  mineSites         MineSite[]
+  samples           Sample[]
+  reports           Report[]
+  explorationGrids  ExplorationGrid[]
+  explorationStudies ExplorationStudy[]
+
+  @@map("projects")
+}
+
+model MineSite {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  gridRef     String?
+  latitude    Float?
+  longitude   Float?
+  description String?
+  createdAt   DateTime @default(now())
+
+  drillHoles  DrillHole[]
+  samples     Sample[]
+
+  @@map("mine_sites")
+}
+
+model DrillHole {
+  id          String   @id @default(uuid())
+  mineSiteId  String
+  mineSite    MineSite @relation(fields: [mineSiteId], references: [id], onDelete: Cascade)
+  holeNumber  String
+  depthTotal  Float?
+  azimuth     Float?
+  dip         Float?
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime @default(now())
+
+  samples     Sample[]
+
+  @@unique([mineSiteId, holeNumber])
+  @@map("drill_holes")
+}
+
+// ---------------------------------------------------------
+// EXPLORATION PLANNING (Phase 1)
+// Grid-based area division (e.g. A1, A2, A3 / B1, B2, B3...)
+// and desktop-study records (satellite imagery, geological
+// maps, drilling reports, soil reports, mineral occurrence).
+// ---------------------------------------------------------
+
+model ExplorationGrid {
+  id                    String     @id @default(uuid())
+  projectId             String
+  project               Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  gridRef               String     // e.g. "A1", "B2", "C3"
+  rowLabel              String     // e.g. "A"
+  colIndex              Int        // e.g. 1
+  minLatitude           Float?
+  maxLatitude           Float?
+  minLongitude          Float?
+  maxLongitude          Float?
+  centerLatitude        Float?
+  centerLongitude       Float?
+  status                GridStatus @default(PLANNED)
+  responsibleGeologistId String?
+  responsibleGeologist  User?      @relation("GridResponsibleGeologist", fields: [responsibleGeologistId], references: [id])
+  notes                 String?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  samples               Sample[]
+
+  @@unique([projectId, gridRef])
+  @@map("exploration_grids")
+}
+
+model ExplorationStudy {
+  id            String    @id @default(uuid())
+  projectId     String
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type          StudyType
+  title         String
+  referenceUrl  String?
+  notes         String?
+  studiedById   String?
+  studiedBy     User?     @relation("StudyRecordedBy", fields: [studiedById], references: [id])
+  studiedAt     DateTime  @default(now())
+
+  @@map("exploration_studies")
+}
+
+// ---------------------------------------------------------
+// SAMPLE TRANSPORTATION & DISPATCH (Phase 3)
+// ---------------------------------------------------------
+
+model Dispatch {
+  id               String          @id @default(uuid())
+  dispatchNumber   String          @unique // e.g. DIS-2026-001
+  fromLocation     String
+  toLaboratory     String
+  transportMethod  TransportMethod @default(COMPANY_VEHICLE)
+
+  // Company Vehicle
+  vehicleNumber    String?
+  driverName       String?
+  route            String?
+
+  // Courier Service
+  courierName      String?
+  trackingNumber   String?
+
+  status           DispatchStatus  @default(DRAFT)
+
+  departureTime    DateTime?
+  arrivalTime      DateTime?
+
+  // Sample count verification (dispatch manifest vs actually received)
+  expectedCount    Int             @default(0)
+  receivedCount    Int?
+
+  dispatchedById   String?
+  dispatchedBy     User?           @relation("DispatchCreatedBy", fields: [dispatchedById], references: [id])
+  approvedById     String?
+  approvedBy       User?           @relation("DispatchApprovedBy", fields: [approvedById], references: [id])
+  approvedAt       DateTime?
+
+  notes            String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  samples          Sample[]
+
+  @@map("dispatches")
+}
+
+// ---------------------------------------------------------
+// SAMPLE REGISTRATION & TRACKING (Phases 2-4)
+// ---------------------------------------------------------
+
+model Sample {
+  id                String         @id @default(uuid())
+  sampleCode        String         @unique // e.g. GOLD-0001
+  labNumber         String?        @unique // e.g. LAB202600045, assigned at reception
+
+  projectId         String
+  project           Project        @relation(fields: [projectId], references: [id])
+  mineSiteId        String?
+  mineSite          MineSite?      @relation(fields: [mineSiteId], references: [id])
+  drillHoleId       String?
+  drillHole         DrillHole?     @relation(fields: [drillHoleId], references: [id])
+  explorationGridId String?
+  explorationGrid   ExplorationGrid? @relation(fields: [explorationGridId], references: [id])
+
+  rockType          RockType       @default(ROCK)
+  depth             Float?
+  weightCollected   Float?
+  weightReceived    Float?
+  latitude          Float?
+  longitude          Float?
+  weather           String?
+  remarks           String?
+  requestedTests    String[]       @default([])
+  priority          SamplePriority @default(NORMAL)
+  status            SampleStatus   @default(COLLECTED)
+
+  // Phase 2: Field Sample Collection
+  samplingMethod    SamplingMethod?
+  // Channel sampling
+  channelLength     Float?
+  channelWidth      Float?
+  channelOrientation String?
+  // Chip sampling
+  chipCount         Int?
+  areaCovered       Float?
+  // Bulk sampling
+  bulkContainer     String?
+  bulkTransportDetails String?
+  bulkStorageLocation  String?
+  bulkProcessingTest   String?
+  // Borehole / drill core sampling (interval within the parent DrillHole)
+  coreId            String?
+  fromDepth         Float?
+  toDepth           Float?
+  coreLength        Float?
+  recoveryPercent   Float?
+  // Quartering (sample size reduction)
+  originalWeight    Float?
+  reducedWeight     Float?
+  quarteringEquipment String?
+  // Anti-fraud / tamper evidence (anti-salting controls)
+  sealNumber        String?
+  sealStatus        SealStatus?
+  isBlindSample     Boolean        @default(false)
+
+  // Phase 3: Sample Packaging
+  packageType       PackageType?
+  bagNumber         String?
+  packagingCondition String?
+  packagedById      String?
+  packagedBy        User?          @relation("SamplePackagedBy", fields: [packagedById], references: [id])
+  packagedAt        DateTime?
+
+  // Phase 3: Dispatch & Transportation
+  dispatchId        String?
+  dispatch          Dispatch?      @relation(fields: [dispatchId], references: [id])
+
+  // Phase 3: Laboratory Verification - Acceptance or Rejection
+  rejectionReason   RejectionReason?
+  rejectionNotes    String?
+  rejectedById      String?
+  rejectedBy        User?          @relation("SampleRejectedBy", fields: [rejectedById], references: [id])
+  rejectedAt        DateTime?
+
+  qrCode            String?        @unique
+  barcode           String?        @unique
+  photoUrls         String[]       @default([])
+
+  collectorId       String?
+  collector         User?          @relation("SampleCollector", fields: [collectorId], references: [id])
+  collectedAt       DateTime?
+
+  receiverId        String?
+  receiver          User?          @relation("SampleReceiver", fields: [receiverId], references: [id])
+  receivedAt        DateTime?
+  receptionCondition String?
+
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  trackingEvents    SampleTracking[]
+  preparationSteps  PreparationStep[]
+  analyticalTests   AnalyticalTest[]
+  qualityControls   QualityControl[]
+  archive           SampleArchive?
+
+  @@index([projectId])
+  @@index([status])
+  @@map("samples")
+}
+
+model SampleTracking {
+  id          String       @id @default(uuid())
+  sampleId    String
+  sample      Sample       @relation(fields: [sampleId], references: [id], onDelete: Cascade)
+  fromStatus  SampleStatus?
+  toStatus    SampleStatus
+  location    String?
+  actorId     String?
+  actor       User?        @relation("TrackingActor", fields: [actorId], references: [id])
+  handedToId  String?
+  handedTo    User?        @relation("TrackingHandedTo", fields: [handedToId], references: [id])
+  vehicleNumber String?
+  notes       String?
+  timestamp   DateTime     @default(now())
+
+  @@index([sampleId])
+  @@map("sample_tracking")
+}
+
+// ---------------------------------------------------------
+// SAMPLE PREPARATION (Phase 5)
+// ---------------------------------------------------------
+
+model PreparationBatch {
+  id           String   @id @default(uuid())
+  batchNumber  String   @unique
+  operatorId   String?
+  operator     User?    @relation("PreparationOperator", fields: [operatorId], references: [id])
+  equipment    String?
+  startedAt    DateTime @default(now())
+  completedAt  DateTime?
+  notes        String?
+
+  steps        PreparationStep[]
+
+  @@map("preparation_batches")
+}
+
+model PreparationStep {
+  id            String              @id @default(uuid())
+  batchId       String
+  batch         PreparationBatch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  sampleId      String
+  sample        Sample              @relation(fields: [sampleId], references: [id])
+  stepType      PreparationStepType
+  weightBefore  Float?
+  weightAfter   Float?
+  operatorNotes String?
+  performedAt   DateTime            @default(now())
+
+  @@map("preparation_steps")
+}
+
+// ---------------------------------------------------------
+// LABORATORY ANALYSIS (Phase 6)
+// ---------------------------------------------------------
+
+model Instrument {
+  id               String   @id @default(uuid())
+  name             String
+  type             String
+  model            String?
+  serialNumber     String?  @unique
+  calibrationDate  DateTime?
+  nextCalibration  DateTime?
+  status           String   @default("ACTIVE")
+  createdAt        DateTime @default(now())
+
+  analyticalTests  AnalyticalTest[]
+
+  @@map("instruments")
+}
+
+model TestMethod {
+  id           String   @id @default(uuid())
+  code         String   @unique // FIRE_ASSAY, ICP_OES, ICP_MS, XRF, AAS, MOISTURE, SULFUR
+  name         String
+  description  String?
+  defaultUnit  String?
+
+  analyticalTests AnalyticalTest[]
+
+  @@map("test_methods")
+}
+
+model AnalyticalTest {
+  id             String     @id @default(uuid())
+  sampleId       String
+  sample         Sample     @relation(fields: [sampleId], references: [id], onDelete: Cascade)
+  testMethodId   String
+  testMethod     TestMethod @relation(fields: [testMethodId], references: [id])
+  instrumentId   String?
+  instrument     Instrument? @relation(fields: [instrumentId], references: [id])
+  analystId      String?
+  analyst        User?      @relation("TestAnalyst", fields: [analystId], references: [id])
+  status         TestStatus @default(PENDING)
+  requestedAt    DateTime   @default(now())
+  startedAt      DateTime?
+  completedAt    DateTime?
+  rawDataFileRef String?    // reference to imported instrument raw data file
+
+  // Gold Laboratory (Fire Assay)
+  fireAssayProcess FireAssayProcess?
+
+  // ICP Laboratory
+  digestion      IcpDigestion?
+  icpBatchId     String?
+  icpBatch       IcpBatch?  @relation(fields: [icpBatchId], references: [id])
+
+  results        TestResult[]
+  qualityControls QualityControl[]
+
+  @@map("analytical_tests")
+}
+
+// ---------------------------------------------------------
+// GOLD LABORATORY — FIRE ASSAY WITH AAS FINISH (Phase 4)
+// 9-stage workflow: Pulverized -> Test Portion Weighed ->
+// Flux Added -> Fusion -> Lead Button -> Cupellation -> Bead ->
+// AAS Finish -> Result Verified -> Approved
+// ---------------------------------------------------------
+
+model FireAssayProcess {
+  id               String          @id @default(uuid())
+  analyticalTestId String          @unique
+  analyticalTest   AnalyticalTest  @relation(fields: [analyticalTestId], references: [id], onDelete: Cascade)
+  stage            FireAssayStage  @default(PULVERIZED)
+
+  // Step 1: Pulverized sample
+  prepBatchId      String?
+  pulverizerId     String?
+  finalPowderWeightG Float?
+
+  // Step 2: Weigh test portion
+  testPortionG     Float?
+  balanceId        String?
+  balanceCalibrationStatus String?
+
+  // Step 3: Flux addition
+  fluxBatchNo      String?
+  fluxType         String?
+
+  // Step 4: Fusion
+  furnaceId        String?
+  furnaceRunNumber String?
+  fusionStart      DateTime?
+  fusionEnd        DateTime?
+  fusionObservations String?
+
+  // Step 5: Lead button
+  leadButtonWeightG Float?
+  leadButtonAppearance String?
+  leadButtonAccepted Boolean?
+
+  // Step 6: Cupellation
+  cupellationBatch String?
+  cupellationFurnace String?
+  cupellationOutcome QaQcOutcome?
+
+  // Step 7: Bead
+  beadId           String?
+  beadStatus       String?
+  beadComments     String?
+
+  // Step 8: AAS finish
+  aasInstrumentId  String?
+  auResultGpt      Float?
+  detectionLimit   Float?
+
+  // Step 9: Review chain — Analyst -> QA/QC -> Supervisor -> Certificate
+  analystReviewedById  String?
+  analystReviewedBy    User?     @relation("FireAssayAnalystReview", fields: [analystReviewedById], references: [id])
+  analystReviewedAt    DateTime?
+  qaqcOutcome          QaQcOutcome?
+  qaqcById             String?
+  qaqcBy               User?     @relation("FireAssayQaqcReview", fields: [qaqcById], references: [id])
+  qaqcAt               DateTime?
+  supervisorApprovedById String?
+  supervisorApprovedBy   User?   @relation("FireAssaySupervisorApproval", fields: [supervisorApprovedById], references: [id])
+  supervisorApprovedAt   DateTime?
+  certificateNo        String?
+
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@map("fire_assay_processes")
+}
+
+// ---------------------------------------------------------
+// ICP LABORATORY — ACID DIGESTION + MULTI-ELEMENT ANALYSIS (Phase 4)
+// ---------------------------------------------------------
+
+model IcpDigestion {
+  id               String          @id @default(uuid())
+  analyticalTestId String          @unique
+  analyticalTest   AnalyticalTest  @relation(fields: [analyticalTestId], references: [id], onDelete: Cascade)
+
+  digestionBatchNo String?
+  digestionMethod  DigestionMethod @default(FOUR_ACID)
+  methodCode       String?         // e.g. ICP-001, ICP-002
+  sampleWeightG    Float?
+  reagentBatchNumbers String?
+  instrumentId     String?         // digestion block / hot plate ID
+  analystId        String?
+  analyst          User?           @relation("IcpDigestionAnalyst", fields: [analystId], references: [id])
+  digestedAt       DateTime?
+  qualityStatus    QaQcOutcome?
+  qualityNotes     String?
+  comments         String?
+
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@map("icp_digestions")
+}
+
+model IcpBatch {
+  id             String         @id @default(uuid())
+  batchNumber    String         @unique // e.g. ICP-BATCH-001
+  instrumentId   String?
+  runId          String?
+  analystId      String?
+  analyst        User?          @relation("IcpBatchAnalyst", fields: [analystId], references: [id])
+  startTime      DateTime?
+  endTime        DateTime?
+  rawDataFileRef String?
+  status         IcpBatchStatus @default(IN_PROGRESS)
+  reviewedById   String?
+  reviewedBy     User?          @relation("IcpBatchReviewer", fields: [reviewedById], references: [id])
+  reviewedAt     DateTime?
+
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  analyticalTests AnalyticalTest[]
+  qualityControls QualityControl[]
+
+  @@map("icp_batches")
+}
+
+model TestResult {
+  id               String   @id @default(uuid())
+  analyticalTestId String
+  analyticalTest   AnalyticalTest @relation(fields: [analyticalTestId], references: [id], onDelete: Cascade)
+  analyte          String   // e.g. Au, Cu, Fe
+  value            Float
+  unit             String
+  detectionLimit   Float?
+  enteredById      String?
+  enteredBy        User?    @relation("ResultEnteredBy", fields: [enteredById], references: [id])
+  enteredAt        DateTime @default(now())
+  validated        Boolean  @default(false)
+  source           String   @default("MANUAL") // MANUAL | INSTRUMENT_IMPORT
+
+  @@map("test_results")
+}
+
+// ---------------------------------------------------------
+// QUALITY CONTROL (Phase 7) & VALIDATION (Phase 8)
+// ---------------------------------------------------------
+
+model QualityControl {
+  id               String         @id @default(uuid())
+  sampleId         String?
+  sample           Sample?        @relation(fields: [sampleId], references: [id])
+  analyticalTestId String?
+  analyticalTest   AnalyticalTest? @relation(fields: [analyticalTestId], references: [id])
+  type             QcType
+  isBlind          Boolean        @default(false)
+  icpBatchId       String?
+  icpBatch         IcpBatch?      @relation(fields: [icpBatchId], references: [id])
+  expectedValue    Float?
+  measuredValue    Float?
+  deviationPercent Float?
+  status           QcResultStatus @default(UNDER_REVIEW)
+  reviewedById     String?
+  reviewedBy       User?          @relation("QcReviewedBy", fields: [reviewedById], references: [id])
+  reviewedAt       DateTime?
+  comments         String?
+  createdAt        DateTime       @default(now())
+
+  @@map("quality_controls")
+}
+
+// ---------------------------------------------------------
+// REPORTING (Phase 9) & MANAGEMENT REVIEW (Phase 10)
+// ---------------------------------------------------------
+
+model Report {
+  id            String       @id @default(uuid())
+  reportNumber  String       @unique
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id])
+  status        ReportStatus @default(DRAFT)
+  filePath      String?
+  generatedById String?
+  generatedBy   User?        @relation("ReportGeneratedBy", fields: [generatedById], references: [id])
+  approvedById  String?
+  approvedBy    User?        @relation("ReportApprovedBy", fields: [approvedById], references: [id])
+  generatedAt   DateTime     @default(now())
+  approvedAt    DateTime?
+  remarks       String?
+
+  @@map("reports")
+}
+
+// ---------------------------------------------------------
+// SAMPLE ARCHIVING & DISPOSAL (Phase 12)
+// ---------------------------------------------------------
+
+model SampleArchive {
+  id                 String    @id @default(uuid())
+  sampleId           String    @unique
+  sample             Sample    @relation(fields: [sampleId], references: [id], onDelete: Cascade)
+  shelf              String?
+  cabinet            String?
+  box                String?
+  retentionPeriodMonths Int?
+  archivedAt         DateTime  @default(now())
+  disposalAuthorized Boolean   @default(false)
+  disposalDate       DateTime?
+  disposalNotes      String?
+
+  @@map("sample_archives")
+}
+
+// ---------------------------------------------------------
+// SYSTEM: AUDIT LOG & NOTIFICATIONS
+// ---------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entity     String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  timestamp  DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType @default(INFO)
+  message   String
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@map("notifications")
+}
